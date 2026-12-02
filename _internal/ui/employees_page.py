@@ -230,17 +230,28 @@ class EmployeeDialog(QDialog):
 
         main_layout.addWidget(self.tabs, 1)
 
-        # ─ Buttons ─
         btn_layout = QHBoxLayout()
         save_btn = ActionButton("حفظ", "\U0001F4BE", "success")
         save_btn.clicked.connect(self._save)
+        btn_layout.addWidget(save_btn)
+
+        if self.employee:
+            report_btn = ActionButton("كشف الاستفسارات والاقتطاعات", "print", "primary")
+            report_btn.setToolTip("طباعة كافة الاستفسارات والاقتطاعات للموظف بضغطة زر واحدة")
+            report_btn.clicked.connect(self._print_inquiries_and_deductions)
+            btn_layout.addWidget(report_btn)
+
         cancel_btn = ActionButton("إلغاء", "\u274C", "outline")
         cancel_btn.clicked.connect(self.reject)
 
-        btn_layout.addWidget(save_btn)
         btn_layout.addWidget(cancel_btn)
         btn_layout.addStretch()
         main_layout.addLayout(btn_layout)
+
+    def _print_inquiries_and_deductions(self):
+        if self.employee:
+            from ui.employee_report import print_employee_inquiries_and_deductions
+            print_employee_inquiries_and_deductions(self.employee["id"], parent=self)
 
     # ─── Tab 1: المعلومات الشخصية ─────────────────────────────────────────
 
@@ -1263,6 +1274,9 @@ class EmployeesPage(QWidget):
                 sick_leave_action = menu.addAction(get_icon("sick_leave", color="#0891b2"), "🏥  طلب عطلة مرضية")
                 sick_leave_action.triggered.connect(lambda checked, eid=emp["id"]: self._new_sick_leave_for_employee(eid))
 
+            report_action = menu.addAction(get_icon("print", color="#2563eb"), "🖨️  طباعة الاستفسارات والاقتطاعات")
+            report_action.triggered.connect(lambda checked, eid=emp["id"]: self._print_employee_report(eid))
+
             if emp.get("employee_status") == "متعاقد" and not emp.get("end_date"):
                 menu.addSeparator()
                 end_contract_action = menu.addAction(get_icon("flag", color="#dc2626"), "إنهاء العقد")
@@ -1276,11 +1290,21 @@ class EmployeesPage(QWidget):
 
             options_btn.setMenu(menu)
             al.addWidget(options_btn)
+
+            quick_print_btn = ActionButton("", "🖨", "icon")
+            quick_print_btn.setToolTip("طباعة كافة الاستفسارات والاقتطاعات للموظف")
+            quick_print_btn.clicked.connect(lambda checked, eid=emp["id"]: self._print_employee_report(eid))
+            al.addWidget(quick_print_btn)
+
             al.addStretch()
             self.table.setCellWidget(row, 7, actions)
             self.table.setRowHeight(row, 48)
 
         self.employee_count_changed.emit()
+
+    def _print_employee_report(self, emp_id):
+        from ui.employee_report import print_employee_inquiries_and_deductions
+        print_employee_inquiries_and_deductions(emp_id, parent=self)
 
     def _end_contract_from_employee_page(self, emp_id):
         emp = db.get_employee(emp_id)

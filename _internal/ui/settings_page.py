@@ -9,7 +9,7 @@ import subprocess
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QMessageBox, QLabel,
-    QGridLayout, QFrame, QGraphicsDropShadowEffect,
+    QGridLayout, QFrame, QGraphicsDropShadowEffect, QApplication,
 )
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QColor
@@ -21,6 +21,7 @@ from ui.widgets import (
 from ui.icons import get_icon, ICON_COLORS
 import database as db
 import archive_manager
+import lan_sync
 
 
 class SettingsPage(ScrollablePageWidget):
@@ -148,6 +149,59 @@ class SettingsPage(ScrollablePageWidget):
         
         ny_layout.addLayout(ny_controls)
         self.layout.addWidget(new_year_card)
+
+        # ── LAN Database Sharing & Network Discovery Card ──
+        lan_card = Card()
+        lan_layout = QVBoxLayout(lan_card)
+        lan_layout.setSpacing(12)
+
+        lan_title = QLabel("🌐 مشاركة قاعدة البيانات في الشبكة المحلية (LAN)")
+        lan_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #1e293b;")
+        lan_title.setLayoutDirection(Qt.RightToLeft)
+        lan_layout.addWidget(lan_title)
+
+        lan_desc = QLabel(
+            "يمكنك مشاركة قاعدة البيانات من الجهاز الرئيسي ليتمكن باقي الموظفين في نفس الشبكة المحلية "
+            "من البحث عنها والاتصال بها تلقائياً دون إعدادات معقدة."
+        )
+        lan_desc.setStyleSheet("color: #64748b; font-size: 14px;")
+        lan_desc.setLayoutDirection(Qt.RightToLeft)
+        lan_desc.setWordWrap(True)
+        lan_layout.addWidget(lan_desc)
+
+        self.lan_status_label = QLabel("")
+        self.lan_status_label.setLayoutDirection(Qt.RightToLeft)
+        self.lan_status_label.setWordWrap(True)
+        self.lan_status_label.setStyleSheet(
+            "font-size: 13px; font-weight: bold; padding: 10px 12px; "
+            "border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; color: #334155;"
+        )
+        lan_layout.addWidget(self.lan_status_label)
+
+        lan_btns = QHBoxLayout()
+        lan_btns.setSpacing(10)
+
+        self.share_toggle_btn = ActionButton("مشاركة قاعدتي على الشبكة", "wifi_tethering", "success")
+        self.share_toggle_btn.clicked.connect(self._toggle_lan_share)
+        lan_btns.addWidget(self.share_toggle_btn)
+
+        self.discover_btn = ActionButton("البحث والربط بقاعدة في الشبكة", "search", "primary")
+        self.discover_btn.clicked.connect(self._open_lan_discovery)
+        lan_btns.addWidget(self.discover_btn)
+
+        self.copy_unc_btn = ActionButton("نسخ مسار الشبكة", "content_copy", "outline")
+        self.copy_unc_btn.clicked.connect(self._copy_unc_path)
+        lan_btns.addWidget(self.copy_unc_btn)
+
+        self.switch_local_btn = ActionButton("العودة للقاعدة المحلية", "home", "outline")
+        self.switch_local_btn.clicked.connect(self._switch_to_local_db)
+        lan_btns.addWidget(self.switch_local_btn)
+
+        lan_btns.addStretch()
+        lan_layout.addLayout(lan_btns)
+        self.layout.addWidget(lan_card)
+
+        self._refresh_lan_status()
 
         # ── Control Buttons ──
         btn_layout = QHBoxLayout()
@@ -288,3 +342,126 @@ class SettingsPage(ScrollablePageWidget):
                 f"تعذّر إعادة التشغيل التلقائي:\n{e}\n\n"
                 "يرجى إغلاق البرنامج وإعادة تشغيله يدوياً."
             )
+
+    # ── LAN Database Sharing & Discovery ──
+    def _refresh_lan_status(self):
+        cfg = db.load_db_config()
+        mode = cfg.get("mode", "local")
+        share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
+        pc_name = lan_sync.get_pc_name()
+        local_ip = lan_sync.get_local_ip()
+        db_name = os.path.basename(db.get_local_db_path())
+        unc_path = f"\\\\{pc_name}\\{share_name}\\{db_name}"
+
+        if mode == "network":
+            net_path = cfg.get("network_path", "")
+            self.lan_status_label.setText(
+                f"🔗 متصل بقاعدة بيانات عبر الشبكة المحلية:\n{net_path}"
+            )
+            self.lan_status_label.setStyleSheet(
+                "font-size: 13px; font-weight: bold; padding: 10px 12px; "
+                "border-radius: 8px; background: #eff6ff; border: 1px solid #93c5fd; color: #1e40af;"
+            )
+            self.share_toggle_btn.setVisible(False)
+            self.copy_unc_btn.setVisible(False)
+            self.switch_local_btn.setVisible(True)
+        elif cfg.get("share_enabled"):
+            self.lan_status_label.setText(
+                f"🟢 المشاركة مفعّلة على الشبكة المحلية — الجهاز: {pc_name} ({local_ip})\n"
+                f"مسار الشبكة: {unc_path}"
+            )
+            self.lan_status_label.setStyleSheet(
+                "font-size: 13px; font-weight: bold; padding: 10px 12px; "
+                "border-radius: 8px; background: #f0fdf4; border: 1px solid #86efac; color: #166534;"
+            )
+            self.share_toggle_btn.setText("🛑  إيقاف المشاركة")
+            self.share_toggle_btn.setVisible(True)
+            self.copy_unc_btn.setVisible(True)
+            self.switch_local_btn.setVisible(False)
+        else:
+            self.lan_status_label.setText(
+                f"💻 الوضع المحلي: قاعدة البيانات تعمل على هذا الجهاز فقط ({db.DB_PATH})"
+            )
+            self.lan_status_label.setStyleSheet(
+                "font-size: 13px; font-weight: bold; padding: 10px 12px; "
+                "border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; color: #334155;"
+            )
+            self.share_toggle_btn.setText("📡  مشاركة قاعدتي على الشبكة")
+            self.share_toggle_btn.setVisible(True)
+            self.copy_unc_btn.setVisible(False)
+            self.switch_local_btn.setVisible(False)
+
+    def _toggle_lan_share(self):
+        cfg = db.load_db_config()
+        share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
+
+        if cfg.get("share_enabled"):
+            lan_sync.disable_windows_share(share_name)
+            cfg["share_enabled"] = False
+            db.save_db_config(cfg)
+            self._refresh_lan_status()
+            QMessageBox.information(self, "تم إيقاف المشاركة", "تم إيقاف مشاركة قاعدة البيانات على الشبكة المحلية.")
+            return
+
+        folder = os.path.dirname(db.get_local_db_path())
+        ok, msg, _unc = lan_sync.enable_windows_share(folder, share_name)
+        cfg["mode"] = "local"
+        cfg["share_enabled"] = True
+        cfg["share_name"] = share_name
+        db.save_db_config(cfg)
+        lan_sync.start_beacon(share_name)
+        self._refresh_lan_status()
+
+        if ok:
+            QMessageBox.information(self, "تمت المشاركة", f"✅ {msg}")
+        else:
+            QMessageBox.warning(
+                self, "ملاحظة حول المشاركة",
+                f"تم تشغيل خدمة الاكتشاف التلقائي في الشبكة، ولكن:\n\n{msg}"
+            )
+
+    def _open_lan_discovery(self):
+        from ui.lan_dialog import LanDiscoveryDialog
+        dlg = LanDiscoveryDialog(parent=self, allow_local_switch=True)
+        if dlg.exec_() == dlg.Accepted:
+            self._refresh_lan_status()
+            reply = QMessageBox.question(
+                self,
+                "تم ربط قاعدة البيانات",
+                f"✅ تم الاتصال بنجاح بقاعدة البيانات:\n{dlg.selected_path}\n\n"
+                "يُنصح بإعادة تشغيل البرنامج لتحديث جميع الصفحات. هل تريد إعادة التشغيل الآن؟",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if reply == QMessageBox.Yes:
+                self._restart_application()
+            else:
+                self._load_settings()
+
+    def _copy_unc_path(self):
+        cfg = db.load_db_config()
+        share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
+        db_name = os.path.basename(db.get_local_db_path())
+        unc_path = f"\\\\{lan_sync.get_pc_name()}\\{share_name}\\{db_name}"
+        QApplication.clipboard().setText(unc_path)
+        QMessageBox.information(self, "تم النسخ", f"📋 تم نسخ مسار الشبكة:\n{unc_path}")
+
+    def _switch_to_local_db(self):
+        reply = QMessageBox.question(
+            self,
+            "العودة إلى القاعدة المحلية",
+            "هل تريد فصل الاتصال بقاعدة الشبكة والعودة إلى قاعدة البيانات المحلية؟",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        cfg = db.load_db_config()
+        cfg["mode"] = "local"
+        db.save_db_config(cfg)
+        db.reload_db_path()
+        db.init_db()
+        lan_sync.start_beacon_if_enabled()
+        self._refresh_lan_status()
+        QMessageBox.information(self, "تم التبديل", "✅ تم العودة إلى قاعدة البيانات المحلية. سيتم إعادة تشغيل البرنامج.")
+        self._restart_application()

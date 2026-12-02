@@ -188,6 +188,15 @@ class DeductionsPage(QWidget):
         self.filter_month.setMinimumWidth(150)
         self.filter_month.currentIndexChanged.connect(self.refresh)
         header_row.addWidget(self.filter_month, alignment=Qt.AlignVCenter)
+
+        self.detected_year_badge = QLabel("")
+        self.detected_year_badge.setStyleSheet(
+            "font-size: 13px; font-weight: bold; color: #1d4ed8; "
+            "background: #eff6ff; border: 1px solid #bfdbfe; "
+            "border-radius: 6px; padding: 6px 10px;"
+        )
+        self.detected_year_badge.setVisible(False)
+        header_row.addWidget(self.detected_year_badge, alignment=Qt.AlignVCenter)
         header_row.addSpacing(12)
 
         # Add manual deduction button
@@ -535,6 +544,14 @@ class DeductionsPage(QWidget):
             return False
         return "أستاذ" in grade
 
+    @staticmethod
+    def _record_year(rec_dict, month_name, ref_date_str=None):
+        """Return stored deduction_year or infer it from record date."""
+        stored = rec_dict.get("deduction_year", 0) or 0
+        if stored > 0:
+            return int(stored)
+        return db.infer_deduction_year(month_name, ref_date_str or rec_dict.get("created_at") or None)
+
     def _print_monthly_deductions(self):
         """Print monthly deduction tables split by category:
         - One document for teachers with ALL deduction types
@@ -545,8 +562,7 @@ class DeductionsPage(QWidget):
             QMessageBox.warning(self, "تنبيه", "يرجى اختيار شهر محدد لطباعة الاقتطاعات.")
             return
 
-        month_index = MONTHS_AR.index(month_filter) + 1
-        current_year = QDate.currentDate().year()
+        target_year = db.infer_deduction_year(month_filter)
 
         settings = db.get_all_settings()
 
@@ -556,17 +572,21 @@ class DeductionsPage(QWidget):
         # 1. Unjustified deductions from inquiries (director salary deductions)
         all_inquiries = db.get_decided_inquiries()
         for inq in all_inquiries:
-            decision = inq["director_decision"]
-            if decision == "خصم من الراتب" and inq["deduction_month"] == month_filter:
-                emp = db.get_employee(inq["employee_id"])
+            inq_d = dict(inq)
+            decision = inq_d["director_decision"]
+            if decision == "خصم من الراتب" and inq_d["deduction_month"] == month_filter:
+                ref_dt = inq_d.get("inquiry_date") or inq_d.get("created_at")
+                if self._record_year(inq_d, month_filter, ref_dt) != target_year:
+                    continue
+                emp = db.get_employee(inq_d["employee_id"])
                 if emp:
                     all_rows.append({
                         "name": db.get_employee_full_name(emp),
                         "grade": emp["grade"] or "",
                         "code": emp["account_number"] or "",
-                        "days": inq["deduction_days"],
+                        "days": inq_d["deduction_days"],
                         "type": "غير مبرر",
-                        "cert_date": dict(inq).get("inquiry_date", ""),
+                        "cert_date": inq_d.get("inquiry_date", ""),
                     })
 
         # 2. Sick leaves (only old ones without deduction_month — new ones use manual deductions)
@@ -579,6 +599,9 @@ class DeductionsPage(QWidget):
             chunks = self._calc_sick_leave_chunks(sl_d["start_date"], sl_d["duration_days"])
             for chunk in chunks:
                 if chunk["month_name"] == month_filter:
+                    ref_dt = sl_d.get("medical_cert_date") or sl_d.get("start_date")
+                    if self._record_year(sl_d, month_filter, ref_dt) != target_year:
+                        continue
                     emp = db.get_employee(sl_d["employee_id"])
                     if emp:
                         all_rows.append({
@@ -595,6 +618,9 @@ class DeductionsPage(QWidget):
         for md in all_manual:
             md_d = dict(md)
             if md_d["deduction_month"] == month_filter:
+                ref_dt = md_d.get("cert_date") or md_d.get("created_at")
+                if self._record_year(md_d, month_filter, ref_dt) != target_year:
+                    continue
                 all_rows.append({
                     "name": md_d["employee_name"],
                     "grade": md_d["employee_grade"] or "",
@@ -701,6 +727,7 @@ class DeductionsPage(QWidget):
                 settings=settings,
                 today=today,
                 deduction_class="justified",
+                year=target_year,
             ))
 
         if teacher_justified:
@@ -711,6 +738,7 @@ class DeductionsPage(QWidget):
                 settings=settings,
                 today=today,
                 deduction_class="justified",
+                year=target_year,
             ))
 
         # Unjustified deductions pages
@@ -722,6 +750,7 @@ class DeductionsPage(QWidget):
                 settings=settings,
                 today=today,
                 deduction_class="unjustified",
+                year=target_year,
             ))
 
         if teacher_unjustified:
@@ -732,10 +761,11 @@ class DeductionsPage(QWidget):
                 settings=settings,
                 today=today,
                 deduction_class="unjustified",
+                year=target_year,
             ))
 
         if not pages:
-            QMessageBox.information(self, "تنبيه", "لا توجد اقتطاعات مسجلة لشهر %s." % month_filter)
+            QMessageBox.information(self, "تنبيه", "لا توجد اقتطاعات مسجلة لشهر %s %d." % (month_filter, target_year))
             return
 
         # Combine all pages with explicit page breaks between them
@@ -763,19 +793,20 @@ class DeductionsPage(QWidget):
         dialog = AdvancedPdfPreviewDialog(html_content=html, parent=self)
         dialog.exec_()
 
-    def _generate_unified_deduction_page(self, month_name, admin_label, rows, settings, today, deduction_class="justified"):
+    def _generate_unified_deduction_page(self, month_name, admin_label, rows, settings, today, deduction_class="justified", year=None):
         """Generate a single deduction page HTML.
         
         Args:
             deduction_class: 'justified' for مبررة (sick leave, maternity, settlement)
                             'unjustified' for غير مبررة
+            year: Explicit calendar year (auto-inferred if omitted)
         """
         school = db.get_formatted_school_name()
         school_code = settings.get("school_code", "")
         school_address = settings.get("school_address", "........................")
         wilaya = settings.get("wilaya", "")
         director = settings.get("director_name", "")
-        current_year = QDate.currentDate().year()
+        current_year = year if year else db.infer_deduction_year(month_name)
 
         # Generate school initials for ref number
         school_initials = self._get_school_initials(school)
@@ -846,9 +877,7 @@ class DeductionsPage(QWidget):
                     
                   
                
-                    <td dir="rtl" style=text-align: right;">
-                     <span>الرقم:..........&rlm;/&rlm; %(school_initials)s&rlm;/&rlm; %(year)s</span>
-                    </td>
+                
                     </tr>
             </table>
 
@@ -972,14 +1001,25 @@ class DeductionsPage(QWidget):
     def _refresh_unjustified(self):
         inquiries = db.get_decided_inquiries()
         month_filter = self.filter_month.currentData()
+
+        if month_filter != "الكل":
+            target_year = db.infer_deduction_year(month_filter)
+            self.detected_year_badge.setText(f"📅 السنة: {target_year}")
+            self.detected_year_badge.setVisible(True)
+        else:
+            target_year = None
+            self.detected_year_badge.setVisible(False)
         
         # Apply filter
         if month_filter != "الكل":
             filtered = []
             for inq in inquiries:
-                decision = inq["director_decision"]
-                if decision == "خصم من الراتب" and inq["deduction_month"] == month_filter:
-                    filtered.append(inq)
+                inq_d = dict(inq)
+                decision = inq_d["director_decision"]
+                if decision == "خصم من الراتب" and inq_d["deduction_month"] == month_filter:
+                    ref_dt = inq_d.get("inquiry_date") or inq_d.get("created_at")
+                    if self._record_year(inq_d, month_filter, ref_dt) == target_year:
+                        filtered.append(inq)
                 elif decision == "خصم من المردودية":
                     # Productivity deduction isn't strictly this month
                     filtered.append(inq)
@@ -1014,7 +1054,11 @@ class DeductionsPage(QWidget):
 
             # Month/Quarter
             if decision == "خصم من الراتب":
-                self.unjustified_table.setItem(row, 4, self._item(inq["deduction_month"]))
+                inq_d = dict(inq)
+                m_name = inq_d["deduction_month"]
+                m_year = self._record_year(inq_d, m_name, inq_d.get("inquiry_date") or inq_d.get("created_at"))
+                m_display = f"{m_name} {m_year}" if m_name else "—"
+                self.unjustified_table.setItem(row, 4, self._item(m_display))
             else:
                 quarter = inq["deduction_quarter"] or ""
                 if quarter:
@@ -1052,6 +1096,7 @@ class DeductionsPage(QWidget):
         display_rows = []
         
         # 1. Sick leaves (only old ones without deduction_month)
+        target_year = db.infer_deduction_year(month_filter) if month_filter != "الكل" else None
         sick_leaves = db.get_all_sick_leaves()
         for sl in sick_leaves:
             sl_d = dict(sl)
@@ -1060,13 +1105,16 @@ class DeductionsPage(QWidget):
                 continue
             chunks = self._calc_sick_leave_chunks(sl_d["start_date"], sl_d["duration_days"])
             for chunk in chunks:
-                if month_filter == "الكل" or chunk["month_name"] == month_filter:
+                m_name = chunk["month_name"]
+                ref_dt = sl_d.get("medical_cert_date") or sl_d.get("start_date")
+                m_year = self._record_year(sl_d, m_name, ref_dt)
+                if month_filter == "الكل" or (m_name == month_filter and m_year == target_year):
                     display_rows.append({
                         "employee_name": sl_d["employee_name"],
                         "employee_grade": sl_d["employee_grade"] or "",
                         "type": sl_d.get("leave_type", "عطلة مرضية") or "عطلة مرضية",
                         "days": chunk["days"],
-                        "month": chunk["month_name"],
+                        "month": f"{m_name} {m_year}" if m_name else "",
                         "cert_date": (sl_d.get("medical_cert_date", "") or "").replace("-", "/"),
                         "source": "sick_leave",
                         "source_id": sl_d["id"],
@@ -1077,13 +1125,15 @@ class DeductionsPage(QWidget):
         for md in all_manual:
             md_d = dict(md)
             ded_month = md_d["deduction_month"]
-            if month_filter == "الكل" or ded_month == month_filter:
+            ref_dt = md_d.get("cert_date") or md_d.get("created_at")
+            m_year = self._record_year(md_d, ded_month, ref_dt)
+            if month_filter == "الكل" or (ded_month == month_filter and m_year == target_year):
                 display_rows.append({
                     "employee_name": md_d["employee_name"],
                     "employee_grade": md_d["employee_grade"] or "",
                     "type": md_d["deduction_type"],
                     "days": md_d["duration_days"],
-                    "month": ded_month,
+                    "month": f"{ded_month} {m_year}" if ded_month else "",
                     "cert_date": (md_d.get("cert_date", "") or "").replace("-", "/"),
                     "source": "manual",
                     "source_id": md_d["id"],
@@ -1092,19 +1142,22 @@ class DeductionsPage(QWidget):
         # 3. Unjustified deductions from inquiries
         all_inquiries = db.get_decided_inquiries()
         for inq in all_inquiries:
-            decision = inq["director_decision"]
+            inq_d = dict(inq)
+            decision = inq_d["director_decision"]
             if decision == "خصم من الراتب":
-                ded_month = inq["deduction_month"]
-                if month_filter == "الكل" or ded_month == month_filter:
+                ded_month = inq_d["deduction_month"]
+                ref_dt = inq_d.get("inquiry_date") or inq_d.get("created_at")
+                m_year = self._record_year(inq_d, ded_month, ref_dt)
+                if month_filter == "الكل" or (ded_month == month_filter and m_year == target_year):
                     display_rows.append({
-                        "employee_name": inq["employee_name"],
-                        "employee_grade": inq["employee_grade"] or "",
+                        "employee_name": inq_d["employee_name"],
+                        "employee_grade": inq_d["employee_grade"] or "",
                         "type": "غير مبرر",
-                        "days": inq["deduction_days"],
-                        "month": ded_month,
+                        "days": inq_d["deduction_days"],
+                        "month": f"{ded_month} {m_year}" if ded_month else "",
                         "cert_date": "",
                         "source": "inquiry",
-                        "source_id": inq["id"],
+                        "source_id": inq_d["id"],
                     })
 
         # Sort by type
