@@ -347,16 +347,26 @@ class SettingsPage(ScrollablePageWidget):
     def _refresh_lan_status(self):
         cfg = db.load_db_config()
         mode = cfg.get("mode", "local")
-        share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
         pc_name = lan_sync.get_pc_name()
         local_ip = lan_sync.get_local_ip()
-        db_name = os.path.basename(db.get_local_db_path())
-        unc_path = f"\\\\{pc_name}\\{share_name}\\{db_name}"
+        http_url = f"http://{local_ip}:{lan_sync.HTTP_PORT}"
 
-        if mode == "network":
+        if mode == "http":
+            net_url = cfg.get("network_url", "")
+            self.lan_status_label.setText(
+                f"🔗 متصل بقاعدة بيانات عبر الشبكة المحلية:\n{net_url}"
+            )
+            self.lan_status_label.setStyleSheet(
+                "font-size: 13px; font-weight: bold; padding: 10px 12px; "
+                "border-radius: 8px; background: #eff6ff; border: 1px solid #93c5fd; color: #1e40af;"
+            )
+            self.share_toggle_btn.setVisible(False)
+            self.copy_unc_btn.setVisible(False)
+            self.switch_local_btn.setVisible(True)
+        elif mode == "network":
             net_path = cfg.get("network_path", "")
             self.lan_status_label.setText(
-                f"🔗 متصل بقاعدة بيانات عبر الشبكة المحلية:\n{net_path}"
+                f"🔗 متصل بقاعدة بيانات عبر ملف الشبكة:\n{net_path}"
             )
             self.lan_status_label.setStyleSheet(
                 "font-size: 13px; font-weight: bold; padding: 10px 12px; "
@@ -367,8 +377,8 @@ class SettingsPage(ScrollablePageWidget):
             self.switch_local_btn.setVisible(True)
         elif cfg.get("share_enabled"):
             self.lan_status_label.setText(
-                f"🟢 المشاركة مفعّلة على الشبكة المحلية — الجهاز: {pc_name} ({local_ip})\n"
-                f"مسار الشبكة: {unc_path}"
+                f"🟢 المشاركة مفعّلة على الشبكة المحلية — الجهاز: {pc_name} | عنوان IP: {local_ip}\n"
+                f"رابط الربط المباشر: {http_url}"
             )
             self.lan_status_label.setStyleSheet(
                 "font-size: 13px; font-weight: bold; padding: 10px 12px; "
@@ -376,6 +386,7 @@ class SettingsPage(ScrollablePageWidget):
             )
             self.share_toggle_btn.setText("🛑  إيقاف المشاركة")
             self.share_toggle_btn.setVisible(True)
+            self.copy_unc_btn.setText("📋  نسخ عنوان IP")
             self.copy_unc_btn.setVisible(True)
             self.switch_local_btn.setVisible(False)
         else:
@@ -396,15 +407,13 @@ class SettingsPage(ScrollablePageWidget):
         share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
 
         if cfg.get("share_enabled"):
-            lan_sync.disable_windows_share(share_name)
+            lan_sync.stop_beacon()
             cfg["share_enabled"] = False
             db.save_db_config(cfg)
             self._refresh_lan_status()
             QMessageBox.information(self, "تم إيقاف المشاركة", "تم إيقاف مشاركة قاعدة البيانات على الشبكة المحلية.")
             return
 
-        folder = os.path.dirname(db.get_local_db_path())
-        ok, msg, _unc = lan_sync.enable_windows_share(folder, share_name)
         cfg["mode"] = "local"
         cfg["share_enabled"] = True
         cfg["share_name"] = share_name
@@ -412,13 +421,14 @@ class SettingsPage(ScrollablePageWidget):
         lan_sync.start_beacon(share_name)
         self._refresh_lan_status()
 
-        if ok:
-            QMessageBox.information(self, "تمت المشاركة", f"✅ {msg}")
-        else:
-            QMessageBox.warning(
-                self, "ملاحظة حول المشاركة",
-                f"تم تشغيل خدمة الاكتشاف التلقائي في الشبكة، ولكن:\n\n{msg}"
-            )
+        http_url = f"http://{lan_sync.get_local_ip()}:{lan_sync.HTTP_PORT}"
+        QMessageBox.information(
+            self,
+            "تمت المشاركة",
+            f"✅ تم تفعيل خادم الشبكة المحلية بنجاح!\n\n"
+            f"عنوان IP للجهاز الرئيسي: {lan_sync.get_local_ip()}\n"
+            f"رابط الربط المباشر: {http_url}",
+        )
 
     def _open_lan_discovery(self):
         from ui.lan_dialog import LanDiscoveryDialog
@@ -439,12 +449,9 @@ class SettingsPage(ScrollablePageWidget):
                 self._load_settings()
 
     def _copy_unc_path(self):
-        cfg = db.load_db_config()
-        share_name = cfg.get("share_name") or lan_sync.DEFAULT_SHARE_NAME
-        db_name = os.path.basename(db.get_local_db_path())
-        unc_path = f"\\\\{lan_sync.get_pc_name()}\\{share_name}\\{db_name}"
-        QApplication.clipboard().setText(unc_path)
-        QMessageBox.information(self, "تم النسخ", f"📋 تم نسخ مسار الشبكة:\n{unc_path}")
+        ip = lan_sync.get_local_ip()
+        QApplication.clipboard().setText(ip)
+        QMessageBox.information(self, "تم النسخ", f"📋 تم نسخ عنوان IP للجهاز الرئيسي:\n{ip}")
 
     def _switch_to_local_db(self):
         reply = QMessageBox.question(

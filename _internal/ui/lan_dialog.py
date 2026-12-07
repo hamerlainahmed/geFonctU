@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
 LAN Database Discovery & Connection Dialog.
-Allows users to auto-discover shared geFonct databases on the local network,
-browse manually, or switch back to the local database.
+Allows users to auto-discover shared geFonct HTTP LAN hosts,
+connect directly by IP address, browse a .db file manually, or switch to local.
 """
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QFileDialog,
+    QListWidgetItem, QMessageBox, QFileDialog, QLineEdit,
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 
@@ -25,7 +25,7 @@ class _LanScanThread(QThread):
 
 
 class LanDiscoveryDialog(QDialog):
-    """Dialog for discovering and connecting to a shared geFonct DB on the LAN."""
+    """Dialog for discovering and connecting to a shared geFonct host on the LAN."""
 
     def __init__(self, parent=None, allow_local_switch=True):
         super().__init__(parent)
@@ -37,7 +37,7 @@ class LanDiscoveryDialog(QDialog):
 
         self.setWindowTitle("البحث والربط بقاعدة البيانات عبر الشبكة المحلية")
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setMinimumSize(560, 400)
+        self.setMinimumSize(580, 440)
         self._build_ui()
         self._start_scan()
 
@@ -51,12 +51,25 @@ class LanDiscoveryDialog(QDialog):
         layout.addWidget(title)
 
         hint = QLabel(
-            "تأكد من تفعيل «مشاركة قاعدة البيانات» في إعدادات الجهاز الرئيسي، "
-            "أو اختر ملف قاعدة البيانات يدوياً من مجلد مشترك في الشبكة."
+            "تأكد من تفعيل «مشاركة قاعدتي على الشبكة» في إعدادات الجهاز الرئيسي. "
+            "يمكنك اختيار الجهاز المكتشف تلقائياً أو إدخال عنوان IP الخاص به مباشرة."
         )
         hint.setStyleSheet("font-size: 13px; color: #475569;")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+
+        # Direct IP connection row
+        ip_row = QHBoxLayout()
+        self.ip_input = QLineEdit()
+        self.ip_input.setPlaceholderText("أدخل عنوان IP للجهاز الرئيسي مباشرة (مثال: 192.168.1.10)")
+        self.ip_input.setStyleSheet(
+            "padding: 7px 10px; border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: 13px;"
+        )
+        ip_row.addWidget(self.ip_input, 1)
+        ip_btn = ActionButton("اتصال بـ IP", "link", "success")
+        ip_btn.clicked.connect(self._connect_by_ip)
+        ip_row.addWidget(ip_btn)
+        layout.addLayout(ip_row)
 
         top_row = QHBoxLayout()
         self.scan_btn = ActionButton("إعادة البحث في الشبكة", "search", "primary")
@@ -101,7 +114,7 @@ class LanDiscoveryDialog(QDialog):
         self.connect_btn.clicked.connect(self._connect_selected)
         btn_row.addWidget(self.connect_btn)
 
-        browse_btn = ActionButton("استعراض يدوي...", "folder_open", "outline")
+        browse_btn = ActionButton("استعراض ملف .db...", "folder_open", "outline")
         browse_btn.clicked.connect(self._browse_manual)
         btn_row.addWidget(browse_btn)
 
@@ -141,7 +154,7 @@ class LanDiscoveryDialog(QDialog):
         self.hosts_list.clear()
 
         if not self._hosts:
-            self.status_label.setText("لم يتم العثور على أجهزة مشارِكة حالياً (يمكنك الاستعراض يدوياً).")
+            self.status_label.setText("لم يتم العثور على أجهزة مشارِكة تلقائياً (أدخل IP أعلاه).")
             self.status_label.setStyleSheet("font-size: 13px; color: #b45309; font-weight: bold;")
             return
 
@@ -153,19 +166,38 @@ class LanDiscoveryDialog(QDialog):
             pc = h.get("pc_name") or ""
             ip = h.get("ip") or ""
             sy = h.get("school_year") or ""
-            path = h.get("reachable_path") or h.get("unc_path") or ""
-            acc = "متاح" if h.get("is_accessible") else "قد يتطلب صلاحية وصول"
+            url = h.get("http_url") or h.get("reachable_path") or ""
             text = f"🏫 {school}  |  الجهاز: {pc} ({ip})"
             if sy:
                 text += f"  |  السنة: {sy}"
-            text += f"\n📁 {path}  ({acc})"
-            item = QListWidgetItem(text)
-            self.hosts_list.addItem(item)
+            text += f"\n🔗 {url}"
+            self.hosts_list.addItem(QListWidgetItem(text))
 
         if self._hosts:
             self.hosts_list.setCurrentRow(0)
 
-    def _apply_network_path(self, path):
+    def _connect_http_url(self, url):
+        ok, msg, base_url = lan_sync.probe_http_host(url)
+        if not ok:
+            QMessageBox.warning(self, "تعذر الاتصال", msg)
+            return
+
+        cfg = db.load_db_config()
+        cfg["mode"] = "http"
+        cfg["network_url"] = base_url
+        db.save_db_config(cfg)
+        db.reload_db_path()
+        lan_sync.stop_beacon()
+        db.init_db()
+
+        self.selected_mode = "http"
+        self.selected_path = base_url
+        self.accept()
+
+    def _connect_by_ip(self):
+        self._connect_http_url(self.ip_input.text().strip())
+
+    def _apply_file_path(self, path):
         ok, msg = lan_sync.test_db_connection(path)
         if not ok:
             QMessageBox.warning(self, "تعذر الاتصال", msg)
@@ -188,8 +220,11 @@ class LanDiscoveryDialog(QDialog):
         if not (0 <= row < len(self._hosts)):
             return
         host = self._hosts[row]
-        path = host.get("reachable_path") or host.get("unc_path") or ""
-        self._apply_network_path(path)
+        url = host.get("http_url") or host.get("reachable_path") or ""
+        if url.startswith("http"):
+            self._connect_http_url(url)
+        else:
+            self._apply_file_path(url)
 
     def _browse_manual(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -199,7 +234,7 @@ class LanDiscoveryDialog(QDialog):
             "SQLite Database (*.db);;All Files (*)",
         )
         if path:
-            self._apply_network_path(path)
+            self._apply_file_path(path)
 
     def _use_local(self):
         cfg = db.load_db_config()
