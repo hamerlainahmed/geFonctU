@@ -1,11 +1,11 @@
 {
-    "version": "2.4.1",
-    "release_date": "2026-12-07T17:36:01.835010",
-    "release_notes": "- تطوير مشاركة قاعدة البيانات في الشبكة المحلية عبر خادم HTTP مدمج (يعمل على جميع الشبكات دون الحاجة لمشاركة مجلدات ويندوز)، مع دعم الربط المباشر عبر عنوان IP.",
+    "version": "2.4.2",
+    "release_date": "2026-12-09T17:27:56.180812",
+    "release_notes": "- إصلاح خطأ HTTP 400 عند ربط الأجهزة الفرعية بقاعدة البيانات عبر الشبكة المحلية وإعادة تشغيل البرنامج.",
     "files": {
-        "geFonct.exe": "8d67417d63230e40a9a56d7b16a0629d72d547cbdc1f165157f6bc9c5f3a898b",
+        "geFonct.exe": "9e6453edda6c7f53dd3cc9b2352abb6ea783390076bac974fdac913bbc8158d2",
         "_internal/81d243bd2c585b0f4821__mypyc.cp38-win32.pyd": "178783cf85ba5a02c6e63c3e61c03e65cd35672128cdc23459d3f0d06eab8012",
-        "_internal/base_library.zip": "c9e120cf8e52fb3579188283fd73630216adb226becafc3b047330e620607375",
+        "_internal/base_library.zip": "a7ed7c3859b8295cef138e789634ec54830eb53895287447d566d11b15f8558a",
         "_internal/libcrypto-1_1.dll": "1e95a63b165672accde92a9c9f8b9052c8f6357344f1376af9f916aeeb306da3",
         "_internal/libffi-7.dll": "0c7ec6de19c246a23756b8550e6178ac2394b1093e96d0f43789124149486f57",
         "_internal/libssl-1_1.dll": "06958c63049e2d7fe1f56df3767e884023a76bba1f41319f7fab3439b28174c5",
